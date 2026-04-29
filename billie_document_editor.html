@@ -1,0 +1,1095 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Billie — Document Field Editor</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js"></script>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+:root {
+  --bg:            #EEF0FA;
+  --surface:       #FFFFFF;
+  --border:        #DDE1F0;
+  --primary:       #3B28CC;
+  --primary-hover: #2D1FAB;
+  --primary-light: #EEEAFF;
+  --text:          #1A1C2E;
+  --muted:         #6B7590;
+  --success:       #059669;
+  --error:         #DC2626;
+  --info:          #3B28CC;
+  --amber:         #F59E0B;
+  --amber-light:   #FEF3C7;
+  --amber-dark:    #92400E;
+}
+
+body {
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  height: 100vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ── Header ── */
+header {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  height: 58px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 28px;
+  flex-shrink: 0;
+}
+.logo {
+  width: 34px; height: 34px;
+  background: var(--primary);
+  border-radius: 9px;
+  display: flex; align-items: center; justify-content: center;
+  color: #fff; font-weight: 800; font-size: 15px; letter-spacing: -0.5px;
+}
+.header-title { font-size: 15px; font-weight: 600; }
+.header-sub   { font-size: 13px; color: var(--muted); margin-left: 6px; }
+.header-right { margin-left: auto; font-size: 12px; color: var(--muted); }
+
+/* ── Layout ── */
+.layout {
+  display: grid;
+  grid-template-columns: 1fr 400px;
+  flex: 1;
+  overflow: hidden;
+}
+
+/* ── Viewer ── */
+.viewer {
+  display: flex;
+  flex-direction: column;
+  background: #D8DBE8;
+  overflow: hidden;
+}
+.viewer-bar {
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 9px 20px;
+  display: none;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.viewer-bar.visible { display: flex; }
+.vbtn {
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+  transition: background .15s;
+  white-space: nowrap;
+}
+.vbtn:hover { background: #DDE1F0; }
+.vbtn:disabled { opacity: .4; cursor: default; }
+.page-label { font-size: 13px; color: var(--muted); }
+.doc-name   { font-size: 12px; color: var(--muted); max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* Select-mode toggle button */
+.select-btn {
+  margin-left: auto;
+  background: var(--bg);
+  border: 1.5px solid var(--border);
+  border-radius: 7px;
+  padding: 5px 13px;
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  color: var(--text);
+  transition: all .15s;
+  white-space: nowrap;
+}
+.select-btn.active {
+  background: var(--amber-light);
+  border-color: var(--amber);
+  color: var(--amber-dark);
+}
+
+/* ── Canvas area ── */
+.canvas-wrap {
+  flex: 1;
+  overflow: auto;
+  display: flex;
+  align-items: flex-start;
+  justify-content: center;
+  padding: 28px;
+}
+.canvas-stack {
+  position: relative;
+  display: none;
+  box-shadow: 0 6px 32px rgba(0,0,0,.18);
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+.canvas-stack.select-active { cursor: crosshair; user-select: none; }
+#pdfCanvas    { display: block; background: #fff; border-radius: 3px; }
+#overlayCanvas {
+  position: absolute; top: 0; left: 0;
+  border-radius: 3px;
+  pointer-events: none;
+}
+
+/* ── Drop zone ── */
+.drop-zone {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  cursor: pointer;
+  transition: background .2s;
+  padding: 40px;
+}
+.drop-zone.over { background: rgba(59,40,204,.07); }
+.drop-icon {
+  width: 72px; height: 72px;
+  background: var(--primary-light);
+  border-radius: 18px;
+  display: flex; align-items: center; justify-content: center;
+  font-size: 34px;
+}
+.drop-zone h2 { font-size: 20px; font-weight: 600; }
+.drop-zone p  { font-size: 14px; color: var(--muted); text-align: center; }
+.choose-btn {
+  background: var(--primary);
+  color: #fff; border: none;
+  border-radius: 9px; padding: 11px 24px;
+  font-size: 14px; font-weight: 500; cursor: pointer;
+}
+.choose-btn:hover { background: var(--primary-hover); }
+
+/* ── Controls ── */
+.controls {
+  background: var(--surface);
+  border-left: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ctrl-header { padding: 20px 24px 16px; border-bottom: 1px solid var(--border); }
+.ctrl-header h2 { font-size: 15px; font-weight: 600; }
+.ctrl-header p  { font-size: 13px; color: var(--muted); margin-top: 3px; }
+.ctrl-body {
+  flex: 1; overflow-y: auto;
+  padding: 20px 24px;
+  display: flex; flex-direction: column; gap: 16px;
+}
+
+/* ── Mode tabs ── */
+.mode-tabs { display: flex; border: 1.5px solid var(--border); border-radius: 9px; overflow: hidden; }
+.mode-tab {
+  flex: 1; background: none; border: none;
+  padding: 8px 4px; font-size: 12px; font-weight: 600;
+  color: var(--muted); cursor: pointer;
+  transition: background .15s, color .15s; text-align: center;
+}
+.mode-tab.active { background: var(--primary); color: #fff; }
+.mode-tab:not(.active):hover { background: var(--bg); }
+
+/* ── Selected pill ── */
+.selected-pill {
+  display: none;
+  align-items: flex-start;
+  gap: 8px;
+  background: var(--amber-light);
+  border: 1.5px solid var(--amber);
+  border-radius: 8px;
+  padding: 10px 12px;
+}
+.selected-pill.visible { display: flex; }
+.pill-body { flex: 1; min-width: 0; }
+.pill-label { font-size: 10px; font-weight: 700; color: var(--amber-dark); text-transform: uppercase; letter-spacing: .5px; margin-bottom: 3px; }
+.pill-text  { font-size: 13px; font-weight: 500; color: #78350F; word-break: break-word; white-space: pre-wrap; max-height: 80px; overflow-y: auto; }
+.pill-clear {
+  background: none; border: none; cursor: pointer;
+  color: var(--amber-dark); font-size: 18px; line-height: 1;
+  padding: 0 2px; border-radius: 3px; flex-shrink: 0;
+}
+.pill-clear:hover { background: rgba(0,0,0,.08); }
+.hint { font-size: 11px; color: var(--muted); line-height: 1.5; }
+
+/* ── Forms ── */
+.fgroup { display: flex; flex-direction: column; gap: 6px; }
+.flabel { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
+select, input[type="text"], textarea {
+  width: 100%;
+  border: 1.5px solid var(--border);
+  border-radius: 8px; padding: 9px 12px;
+  font-size: 14px; color: var(--text); background: var(--surface);
+  outline: none; transition: border-color .15s, box-shadow .15s; font-family: inherit;
+}
+textarea { resize: vertical; }
+select:focus, input[type="text"]:focus, textarea:focus {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(59,40,204,.12);
+}
+.hidden { display: none !important; }
+
+/* ── Action buttons ── */
+.action-row { display: flex; gap: 8px; }
+.add-btn {
+  flex: 1; background: var(--primary-light); color: var(--primary);
+  border: none; border-radius: 8px; padding: 10px 8px;
+  font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s;
+}
+.add-btn:hover   { background: #DDD8FF; }
+.add-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+.del-btn {
+  flex: 0 0 auto; background: #FEF2F2; color: var(--error);
+  border: 1.5px solid #FECACA; border-radius: 8px; padding: 10px 12px;
+  font-size: 13px; font-weight: 600; cursor: pointer; transition: background .15s;
+  white-space: nowrap;
+}
+.del-btn:hover   { background: #FEE2E2; }
+.del-btn:disabled { opacity: .4; cursor: not-allowed; }
+
+/* ── Queue ── */
+.divider { height: 1px; background: var(--border); margin: 0 -24px; }
+.queue-head { display: flex; align-items: center; justify-content: space-between; }
+.queue-head h3 { font-size: 13px; font-weight: 600; }
+.rm-last-btn {
+  background: none; border: 1.5px solid var(--border);
+  border-radius: 7px; padding: 3px 10px; font-size: 12px;
+  color: var(--muted); cursor: pointer; transition: border-color .15s, color .15s;
+}
+.rm-last-btn:hover:not(:disabled) { border-color: #F87171; color: var(--error); }
+.rm-last-btn:disabled { opacity: .35; cursor: not-allowed; }
+.badge { background: var(--primary); color: #fff; border-radius: 10px; padding: 2px 9px; font-size: 11px; font-weight: 700; }
+.empty-msg { background: var(--bg); border-radius: 8px; padding: 16px; text-align: center; font-size: 13px; color: var(--muted); }
+
+.change-card {
+  background: var(--bg); border: 1.5px solid var(--border);
+  border-radius: 9px; padding: 11px 13px;
+  display: flex; flex-direction: column; gap: 3px; position: relative;
+}
+.change-card.ok   { border-color: #10B981; background: #F0FDF8; }
+.change-card.fail { border-color: #F87171; background: #FEF2F2; }
+.card-method { font-size: 10px; font-weight: 700; letter-spacing: .3px; }
+.card-method.pinned { color: var(--amber); }
+.card-method.label  { color: var(--muted); }
+.card-field  { font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .5px; }
+.card-action { font-size: 11px; font-weight: 700; }
+.card-action.replace { color: var(--primary); }
+.card-action.delete  { color: var(--error); }
+.card-value  { font-size: 13px; font-weight: 500; word-break: break-word; padding-right: 24px; white-space: pre-wrap; }
+.card-status { font-size: 11px; margin-top: 2px; }
+.card-status.ok   { color: var(--success); }
+.card-status.fail { color: var(--error); }
+.rm-btn {
+  position: absolute; top: 8px; right: 8px;
+  background: none; border: none; cursor: pointer;
+  color: var(--muted); font-size: 17px; line-height: 1;
+  border-radius: 4px; padding: 1px 4px;
+}
+.rm-btn:hover { background: var(--border); color: var(--text); }
+
+/* ── Footer ── */
+.ctrl-footer { padding: 16px 24px; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 10px; }
+.apply-btn {
+  background: var(--primary); color: #fff; border: none;
+  border-radius: 9px; padding: 13px; font-size: 14px; font-weight: 700;
+  cursor: pointer; width: 100%; transition: background .15s;
+  display: flex; align-items: center; justify-content: center; gap: 8px;
+}
+.apply-btn:hover   { background: var(--primary-hover); }
+.apply-btn:disabled { opacity: .45; cursor: not-allowed; }
+.status { font-size: 12px; text-align: center; color: var(--muted); min-height: 16px; line-height: 1.4; }
+.status.success { color: var(--success); }
+.status.error   { color: var(--error); }
+.status.info    { color: var(--info); }
+
+.spinner {
+  width: 15px; height: 15px;
+  border: 2px solid rgba(255,255,255,.3); border-top-color: #fff;
+  border-radius: 50%; animation: spin .75s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+#fileInput { display: none; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">B</div>
+  <span class="header-title">Document Field Editor</span>
+  <span class="header-sub">CS Agent Tool</span>
+  <span class="header-right">Billie documents</span>
+</header>
+
+<div class="layout">
+
+  <!-- Left: viewer -->
+  <div class="viewer" id="viewer">
+    <div class="viewer-bar" id="viewerBar">
+      <button class="vbtn" id="prevBtn">← Prev</button>
+      <span class="page-label" id="pageLabel">Page 1 of 1</span>
+      <button class="vbtn" id="nextBtn">Next →</button>
+      <span class="doc-name" id="docName"></span>
+      <button class="vbtn" id="changeFileBtn">Change file</button>
+      <button class="select-btn" id="selectBtn" onclick="toggleSelectMode()">🎯 Click / drag to select</button>
+    </div>
+
+    <div class="canvas-wrap" id="canvasWrap">
+      <div class="drop-zone" id="dropZone">
+        <div class="drop-icon">📄</div>
+        <h2>Drop a PDF here</h2>
+        <p>Upload any Billie invoice or billing document<br>to start editing its fields.</p>
+        <button class="choose-btn" onclick="fileInput.click()">Choose PDF file</button>
+      </div>
+      <div class="canvas-stack" id="canvasStack">
+        <canvas id="pdfCanvas"></canvas>
+        <canvas id="overlayCanvas"></canvas>
+      </div>
+    </div>
+  </div>
+
+  <!-- Right: controls -->
+  <div class="controls">
+    <div class="ctrl-header">
+      <h2>Apply field changes</h2>
+      <p>Click or drag on the PDF to select text, or use the field dropdown.</p>
+    </div>
+
+    <div class="ctrl-body">
+
+      <!-- Input mode tabs -->
+      <div class="mode-tabs">
+        <button class="mode-tab active" id="tabClick"    onclick="setMode('click')">🎯 Select on PDF</button>
+        <button class="mode-tab"        id="tabDropdown" onclick="setMode('dropdown')">📋 Field dropdown</button>
+      </div>
+
+      <!-- Click/drag mode -->
+      <div id="clickModeSection">
+        <div class="fgroup">
+          <label class="flabel">Selected text</label>
+          <div class="selected-pill" id="selectedPill">
+            <div class="pill-body">
+              <div class="pill-label" id="pillMeta">Selected from PDF</div>
+              <div class="pill-text"  id="pillText">—</div>
+            </div>
+            <button class="pill-clear" onclick="clearSelection()" title="Clear selection">×</button>
+          </div>
+          <div class="hint" id="clickHint">
+            Enable <strong>"Click / drag to select"</strong> above, then:<br>
+            • <strong>Click</strong> a single value to select it<br>
+            • <strong>Drag</strong> across multiple lines to select a region
+          </div>
+        </div>
+      </div>
+
+      <!-- Dropdown mode -->
+      <div id="dropdownModeSection" class="hidden">
+        <div class="fgroup">
+          <label class="flabel" for="fieldSel">Field to update</label>
+          <select id="fieldSel" onchange="onFieldChange()">
+            <option value="">— select a field —</option>
+            <optgroup label="Payment">
+              <option value="payment_reference">Payment Reference / OCR</option>
+              <option value="due_date">Due Date</option>
+              <option value="invoice_number">Invoice Number</option>
+              <option value="invoice_date">Invoice Date</option>
+              <option value="purchase_order">Purchase Order (PO)</option>
+            </optgroup>
+            <optgroup label="Amounts">
+              <option value="amount_net">Net Amount</option>
+              <option value="amount_vat">VAT Amount</option>
+              <option value="amount_total">Total Amount</option>
+            </optgroup>
+            <optgroup label="Buyer">
+              <option value="buyer_name">Buyer Name</option>
+              <option value="buyer_org_number">Organisation Number</option>
+            </optgroup>
+            <optgroup label="Billing address">
+              <option value="billing_address_line1">Address Line 1</option>
+              <option value="billing_address_line2">Address Line 2</option>
+              <option value="billing_address_city">City</option>
+              <option value="billing_address_zip">Postal Code</option>
+              <option value="billing_address_country">Country</option>
+            </optgroup>
+            <optgroup label="Seller">
+              <option value="seller_name">Seller Name</option>
+              <option value="seller_iban">IBAN</option>
+              <option value="seller_bic">BIC / SWIFT</option>
+            </optgroup>
+            <option value="__custom__">✏️ Custom label (type below)</option>
+          </select>
+        </div>
+        <div class="fgroup hidden" id="customGroup" style="margin-top:10px">
+          <label class="flabel" for="customLabel">Custom label text</label>
+          <input type="text" id="customLabel" placeholder="e.g. Reference Number" />
+        </div>
+      </div>
+
+      <!-- New value + action buttons -->
+      <div class="fgroup">
+        <label class="flabel" for="newVal">New value <span style="font-weight:400;text-transform:none;letter-spacing:0">(leave blank to just delete)</span></label>
+        <textarea id="newVal" placeholder="Enter replacement text — or leave empty to delete the selected text"
+                  rows="3" onkeydown="if(event.key==='Enter'&&event.ctrlKey) addChange(false)"></textarea>
+        <span class="hint">Ctrl + Enter to add to queue</span>
+      </div>
+
+      <div class="action-row">
+        <button class="add-btn" id="addBtn"    onclick="addChange(false)">+ Replace</button>
+        <button class="del-btn" id="deleteBtn" onclick="addChange(true)">🗑 Delete</button>
+      </div>
+
+      <div class="divider"></div>
+
+      <div class="queue-head">
+        <h3>Queued changes</h3>
+        <div style="display:flex;align-items:center;gap:8px">
+          <button class="rm-last-btn" id="rmLastBtn" onclick="removeLast()" disabled>Remove last</button>
+          <span class="badge" id="badge">0</span>
+        </div>
+      </div>
+
+      <div id="queueList">
+        <div class="empty-msg">No changes queued yet.</div>
+      </div>
+
+    </div><!-- /ctrl-body -->
+
+    <div class="ctrl-footer">
+      <button class="apply-btn" id="applyBtn" onclick="applyChanges()" disabled>
+        Apply Changes &amp; Download PDF
+      </button>
+      <div class="status" id="statusBar"></div>
+    </div>
+  </div>
+
+</div>
+
+<input type="file" id="fileInput" accept=".pdf" onchange="handleFile(event)" />
+
+<script>
+pdfjsLib.GlobalWorkerOptions.workerSrc =
+  'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+
+const RENDER_SCALE = 1.5;
+
+// ── Label map ────────────────────────────────────────────────────────────────
+const LABELS = {
+  payment_reference:      ['Payment Reference','Betalingsreferanse','Betalningsreferens','OCR','KID','Referanse','Referens'],
+  billing_address_line1:  ['Billing Address','Faktureringsadresse','Fakturaadress','Rechnungsadresse','Bill To','Invoice To'],
+  billing_address_line2:  ['Address Line 2','Adresselinje 2','c/o'],
+  billing_address_city:   ['City','By','Stad','Ort','Town'],
+  billing_address_zip:    ['Postal Code','Postnummer','ZIP'],
+  billing_address_country:['Country','Land'],
+  buyer_name:             ['Buyer','Kjøper','Köpare','Käufer','Bill to','Customer'],
+  buyer_org_number:       ['Org. Number','Org.nr','Organisasjonsnummer','Organisationsnummer','VAT number'],
+  due_date:               ['Due Date','Forfallsdato','Förfallodag','Fälligkeitsdatum','Payment due'],
+  invoice_number:         ['Invoice Number','Invoice No','Invoice #','Fakturanummer','Faktura nr'],
+  invoice_date:           ['Invoice Date','Fakturadato','Fakturadatum','Rechnungsdatum'],
+  amount_net:             ['Net Amount','Netto','Nettobeløp','Nettobetrag','Subtotal'],
+  amount_vat:             ['VAT','MVA','Moms','MwSt','Tax','GST'],
+  amount_total:           ['Total Amount','Totalbeløp','Totalbelopp','Gesamtbetrag','Total','Amount due'],
+  seller_name:            ['Seller','Selger','Säljare','Verkäufer','Supplier'],
+  seller_iban:            ['IBAN','Account number'],
+  seller_bic:             ['BIC','SWIFT','BIC/SWIFT'],
+  purchase_order:         ['Purchase Order','PO Number','PO','Bestillingsnummer'],
+};
+
+// ── State ────────────────────────────────────────────────────────────────────
+let pdfBytes      = null;
+let pdfJsDoc      = null;
+let currentPage   = 1;
+let totalPages    = 0;
+let textCache     = {};
+let queue         = [];
+let selectMode    = false;
+let selectedItem  = null;   // {x,y,w,h,fontSize,was,pageNum,lineCount}
+let inputMode     = 'click';
+let pageHeightPts = 0;
+
+// Drag state
+let isDragging  = false;
+let dragStart   = null;   // {x,y} in canvas pixels
+let dragCurrent = null;
+
+// ── File handling ────────────────────────────────────────────────────────────
+const dropZone  = document.getElementById('dropZone');
+const fileInput = document.getElementById('fileInput');
+
+dropZone.addEventListener('click', e => { if (e.target.tagName !== 'BUTTON') fileInput.click(); });
+dropZone.addEventListener('dragover',  e => { e.preventDefault(); dropZone.classList.add('over'); });
+dropZone.addEventListener('dragleave', () => dropZone.classList.remove('over'));
+dropZone.addEventListener('drop', e => {
+  e.preventDefault(); dropZone.classList.remove('over');
+  const f = e.dataTransfer.files[0];
+  if (f && f.type === 'application/pdf') loadPDF(f);
+  else setStatus('Please drop a PDF file.', 'error');
+});
+document.getElementById('changeFileBtn').addEventListener('click', () => fileInput.click());
+
+function handleFile(e) { const f = e.target.files[0]; if (f) loadPDF(f); e.target.value = ''; }
+
+async function loadPDF(file) {
+  setStatus('Loading PDF…', 'info');
+  const ab  = await file.arrayBuffer();
+  pdfBytes  = new Uint8Array(ab);
+  pdfJsDoc  = await pdfjsLib.getDocument({ data: pdfBytes.slice() }).promise;
+  totalPages  = pdfJsDoc.numPages;
+  currentPage = 1;
+  textCache   = {};
+  clearSelection();
+
+  dropZone.style.display = 'none';
+  document.getElementById('canvasStack').style.display = 'block';
+  document.getElementById('viewerBar').classList.add('visible');
+  document.getElementById('docName').textContent = file.name;
+
+  await renderPage(currentPage);
+  refreshNav();
+  setStatus(`PDF loaded — ${totalPages} page(s). Enable "Click / drag to select" then select text.`, 'success');
+  refreshApplyBtn();
+}
+
+// ── Rendering ────────────────────────────────────────────────────────────────
+async function renderPage(n) {
+  const page = await pdfJsDoc.getPage(n);
+  const vp   = page.getViewport({ scale: RENDER_SCALE });
+  pageHeightPts = page.getViewport({ scale: 1 }).height;
+
+  const cvs = document.getElementById('pdfCanvas');
+  const ovl = document.getElementById('overlayCanvas');
+  cvs.width = ovl.width  = vp.width;
+  cvs.height = ovl.height = vp.height;
+  await page.render({ canvasContext: cvs.getContext('2d'), viewport: vp }).promise;
+
+  if (!textCache[n]) textCache[n] = await extractText(page);
+  drawOverlay();
+}
+
+async function extractText(page) {
+  const tc = await page.getTextContent();
+  return tc.items.filter(it => it.str.trim()).map(it => ({
+    text: it.str,
+    x:   it.transform[4],
+    y:   it.transform[5],
+    w:   it.width,
+    h:   Math.abs(it.transform[3]) || Math.abs(it.height) || 10,
+  }));
+}
+
+function refreshNav() {
+  document.getElementById('pageLabel').textContent = `Page ${currentPage} of ${totalPages}`;
+  document.getElementById('prevBtn').disabled = currentPage <= 1;
+  document.getElementById('nextBtn').disabled = currentPage >= totalPages;
+}
+document.getElementById('prevBtn').addEventListener('click', async () => {
+  if (currentPage > 1) { currentPage--; await renderPage(currentPage); refreshNav(); }
+});
+document.getElementById('nextBtn').addEventListener('click', async () => {
+  if (currentPage < totalPages) { currentPage++; await renderPage(currentPage); refreshNav(); }
+});
+
+// ── Select mode toggle ───────────────────────────────────────────────────────
+function toggleSelectMode() {
+  selectMode = !selectMode;
+  const btn   = document.getElementById('selectBtn');
+  const stack = document.getElementById('canvasStack');
+  btn.classList.toggle('active', selectMode);
+  stack.classList.toggle('select-active', selectMode);
+  setStatus(selectMode ? 'Click a value, or drag across multiple lines to select a region.' : '', selectMode ? 'info' : '');
+}
+
+// ── Canvas mouse events ───────────────────────────────────────────────────────
+const canvasStack = document.getElementById('canvasStack');
+
+canvasStack.addEventListener('mousedown', e => {
+  if (!selectMode || !pdfJsDoc) return;
+  e.preventDefault();
+  const r = canvasStack.getBoundingClientRect();
+  isDragging  = true;
+  dragStart   = { x: e.clientX - r.left, y: e.clientY - r.top };
+  dragCurrent = { ...dragStart };
+});
+
+canvasStack.addEventListener('mousemove', e => {
+  if (!isDragging) return;
+  const r = canvasStack.getBoundingClientRect();
+  dragCurrent = { x: e.clientX - r.left, y: e.clientY - r.top };
+  drawOverlay(true);
+});
+
+canvasStack.addEventListener('mouseup', e => {
+  if (!isDragging) return;
+  isDragging = false;
+  const r = canvasStack.getBoundingClientRect();
+  dragCurrent = { x: e.clientX - r.left, y: e.clientY - r.top };
+
+  const dist = Math.hypot(dragCurrent.x - dragStart.x, dragCurrent.y - dragStart.y);
+  if (dist < 6) {
+    handleClick(dragStart);
+  } else {
+    handleDrag(dragStart, dragCurrent);
+  }
+  dragStart = dragCurrent = null;
+});
+
+canvasStack.addEventListener('mouseleave', () => {
+  if (isDragging) { isDragging = false; dragStart = dragCurrent = null; drawOverlay(); }
+});
+
+// ── Single click ─────────────────────────────────────────────────────────────
+function handleClick(pt) {
+  const items = textCache[currentPage] || [];
+  const pdfX  = pt.x / RENDER_SCALE;
+  const pdfY  = pageHeightPts - pt.y / RENDER_SCALE;
+
+  let best = null, bestScore = Infinity;
+
+  // Direct hit first
+  for (const it of items) {
+    const pad = 4;
+    if (pdfX >= it.x - pad && pdfX <= it.x + it.w + pad &&
+        pdfY >= it.y - pad && pdfY <= it.y + it.h + pad) {
+      const d = Math.hypot(pdfX - (it.x + it.w/2), pdfY - (it.y + it.h/2));
+      if (d < bestScore) { bestScore = d; best = it; }
+    }
+  }
+  // Fallback: nearest within 30pts
+  if (!best) {
+    for (const it of items) {
+      const d = Math.hypot(pdfX - (it.x + it.w/2), pdfY - (it.y + it.h/2));
+      if (d < bestScore) { bestScore = d; best = it; }
+    }
+    if (bestScore > 30) { setStatus('No text found at click position.', 'error'); return; }
+  }
+
+  // Collect consecutive items on the same line
+  const lineItems = items
+    .filter(it => Math.abs(it.y - best.y) < 5 && it.x >= best.x - 2)
+    .sort((a, b) => a.x - b.x);
+
+  const group = [best];
+  const idx = lineItems.indexOf(best);
+  if (idx >= 0) {
+    for (let i = idx + 1; i < lineItems.length; i++) {
+      const prev = group[group.length - 1];
+      if (lineItems[i].x - (prev.x + prev.w) < 25) group.push(lineItems[i]);
+      else break;
+    }
+  }
+
+  finaliseSelection(group, 1);
+}
+
+// ── Drag selection ───────────────────────────────────────────────────────────
+function handleDrag(start, end) {
+  const items = textCache[currentPage] || [];
+
+  // Selection rect in PDF coords
+  const cxMin = Math.min(start.x, end.x) / RENDER_SCALE;
+  const cxMax = Math.max(start.x, end.x) / RENDER_SCALE;
+  const pdfYMax = pageHeightPts - Math.min(start.y, end.y) / RENDER_SCALE; // top of drag
+  const pdfYMin = pageHeightPts - Math.max(start.y, end.y) / RENDER_SCALE; // bottom
+
+  const inBox = items.filter(it =>
+    it.x < cxMax && it.x + it.w > cxMin &&
+    it.y < pdfYMax && it.y + it.h > pdfYMin
+  );
+
+  if (!inBox.length) { setStatus('No text found in selected area. Try expanding the selection.', 'error'); return; }
+
+  // Group into lines for text reconstruction
+  const lines = groupIntoLines(inBox);
+  const lineCount = lines.length;
+
+  finaliseSelection(inBox, lineCount);
+}
+
+function groupIntoLines(items) {
+  const sorted = [...items].sort((a, b) => b.y - a.y || a.x - b.x);
+  const lines = [];
+  for (const it of sorted) {
+    const existing = lines.find(l => Math.abs(l[0].y - it.y) < 5);
+    if (existing) existing.push(it);
+    else lines.push([it]);
+  }
+  return lines;
+}
+
+function finaliseSelection(items, lineCount) {
+  const x  = Math.min(...items.map(it => it.x));
+  const y  = Math.min(...items.map(it => it.y));
+  const x2 = Math.max(...items.map(it => it.x + it.w));
+  const y2 = Math.max(...items.map(it => it.y + it.h));
+  const h  = Math.max(...items.map(it => it.h));
+
+  // Reconstruct text line by line
+  const lines = groupIntoLines(items);
+  const wasText = lines.map(l =>
+    l.sort((a, b) => a.x - b.x).map(it => it.text).join('')
+  ).join('\n');
+
+  selectedItem = {
+    x, y, w: x2 - x, h: y2 - y,
+    fontSize: Math.min(Math.max(h, 7), 16),
+    was: wasText,
+    pageNum: currentPage,
+    lineCount,
+  };
+
+  document.getElementById('pillText').textContent = wasText;
+  document.getElementById('pillMeta').textContent =
+    lineCount > 1 ? `${lineCount} lines selected` : 'Selected from PDF';
+  document.getElementById('selectedPill').classList.add('visible');
+  document.getElementById('clickHint').style.display = 'none';
+
+  drawOverlay();
+  setStatus(
+    lineCount > 1
+      ? `${lineCount} lines selected. Type the replacement text (or click 🗑 Delete to blank out).`
+      : `Selected: "${wasText.slice(0,50)}${wasText.length>50?'…':''}" — enter new value or delete.`,
+    'success'
+  );
+  document.getElementById('newVal').focus();
+}
+
+function clearSelection() {
+  selectedItem = null;
+  document.getElementById('selectedPill').classList.remove('visible');
+  document.getElementById('clickHint').style.display = '';
+  drawOverlay();
+}
+
+// ── Overlay drawing ──────────────────────────────────────────────────────────
+function drawOverlay(showDrag) {
+  const ovl = document.getElementById('overlayCanvas');
+  const ctx = ovl.getContext('2d');
+  ctx.clearRect(0, 0, ovl.width, ovl.height);
+
+  // Queued pinned changes on current page
+  for (const ch of queue) {
+    if (ch.coords && ch.coords.pageNum === currentPage) {
+      drawRect(ctx, ch.coords, 'rgba(59,40,204,0.15)', '#3B28CC');
+    }
+  }
+
+  // Current selection
+  if (selectedItem && selectedItem.pageNum === currentPage) {
+    drawRect(ctx, selectedItem, 'rgba(245,158,11,0.22)', '#F59E0B');
+  }
+
+  // Live drag rectangle
+  if (showDrag && isDragging && dragStart && dragCurrent) {
+    const x = Math.min(dragStart.x, dragCurrent.x);
+    const y = Math.min(dragStart.y, dragCurrent.y);
+    const w = Math.abs(dragCurrent.x - dragStart.x);
+    const h = Math.abs(dragCurrent.y - dragStart.y);
+    ctx.fillStyle   = 'rgba(245,158,11,0.12)';
+    ctx.strokeStyle = '#F59E0B';
+    ctx.lineWidth   = 1.5;
+    ctx.setLineDash([5, 3]);
+    ctx.beginPath(); ctx.rect(x, y, w, h); ctx.fill(); ctx.stroke();
+    ctx.setLineDash([]);
+  }
+}
+
+function drawRect(ctx, coords, fill, stroke) {
+  const s   = RENDER_SCALE, pad = 3;
+  const cx  = coords.x * s - pad;
+  const cy  = (pageHeightPts - coords.y - coords.h) * s - pad;
+  const cw  = coords.w * s + pad * 2;
+  const ch  = coords.h * s + pad * 2;
+  ctx.fillStyle   = fill;
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth   = 1.5;
+  ctx.setLineDash([]);
+  ctx.beginPath();
+  if (ctx.roundRect) ctx.roundRect(cx, cy, cw, ch, 3);
+  else ctx.rect(cx, cy, cw, ch);
+  ctx.fill(); ctx.stroke();
+}
+
+// ── Mode switching ───────────────────────────────────────────────────────────
+function setMode(mode) {
+  inputMode = mode;
+  document.getElementById('tabClick').classList.toggle('active', mode === 'click');
+  document.getElementById('tabDropdown').classList.toggle('active', mode === 'dropdown');
+  document.getElementById('clickModeSection').classList.toggle('hidden', mode !== 'click');
+  document.getElementById('dropdownModeSection').classList.toggle('hidden', mode !== 'dropdown');
+}
+function onFieldChange() {
+  const v = document.getElementById('fieldSel').value;
+  document.getElementById('customGroup').classList.toggle('hidden', v !== '__custom__');
+}
+
+// ── Queue management ─────────────────────────────────────────────────────────
+/**
+ * @param {boolean} isDelete - true = blank out, false = replace with newVal
+ */
+function addChange(isDelete) {
+  const newVal = document.getElementById('newVal').value; // don't trim — preserve intentional whitespace
+
+  if (inputMode === 'click') {
+    if (!selectedItem) return setStatus('Select text on the PDF first.', 'error');
+    if (!isDelete && !newVal.trim()) return setStatus('Enter the replacement text, or use 🗑 Delete.', 'error');
+
+    queue.push({
+      label:    selectedItem.was.slice(0, 60) + (selectedItem.was.length > 60 ? '…' : ''),
+      newVal:   isDelete ? null : newVal,
+      isDelete,
+      coords:   { ...selectedItem },
+    });
+    clearSelection();
+
+  } else {
+    const fieldKey = document.getElementById('fieldSel').value;
+    const custom   = document.getElementById('customLabel').value.trim();
+    if (!fieldKey) return setStatus('Select a field first.', 'error');
+    if (fieldKey === '__custom__' && !custom) return setStatus('Enter the custom label text.', 'error');
+    if (!isDelete && !newVal.trim()) return setStatus('Enter the replacement text, or use 🗑 Delete.', 'error');
+
+    const key   = fieldKey === '__custom__' ? '__custom__:' + custom : fieldKey;
+    const label = fieldKey === '__custom__' ? custom : optionLabel(fieldKey);
+    queue.push({ key, label, newVal: isDelete ? null : newVal, isDelete });
+  }
+
+  renderQueue();
+  refreshApplyBtn();
+  document.getElementById('newVal').value = '';
+  document.getElementById('newVal').focus();
+  setStatus(isDelete ? 'Delete action queued.' : 'Change added to queue.', 'success');
+}
+
+function optionLabel(key) {
+  const opt = document.querySelector(`#fieldSel option[value="${key}"]`);
+  return opt ? opt.textContent.trim() : key;
+}
+
+function removeChange(i) { queue.splice(i, 1); renderQueue(); refreshApplyBtn(); drawOverlay(); }
+function removeLast() {
+  if (!queue.length) return;
+  queue.pop(); renderQueue(); refreshApplyBtn(); drawOverlay();
+  setStatus('Last change removed.', '');
+}
+
+function renderQueue(results) {
+  document.getElementById('badge').textContent = queue.length;
+  const list = document.getElementById('queueList');
+
+  if (!queue.length) { list.innerHTML = '<div class="empty-msg">No changes queued yet.</div>'; return; }
+
+  list.innerHTML = queue.map((ch, i) => {
+    const r   = results ? results[i] : null;
+    const cls = r ? (r.ok ? ' ok' : ' fail') : '';
+    const method = ch.coords
+      ? `<div class="card-method pinned">📍 Pinpointed from PDF${ch.coords.lineCount > 1 ? ` (${ch.coords.lineCount} lines)` : ''}</div>`
+      : `<div class="card-method label">📋 Field dropdown</div>`;
+    const action = ch.isDelete
+      ? `<div class="card-action delete">🗑 Delete / blank out</div>`
+      : `<div class="card-action replace">↩ Replace with:</div>`;
+    const valueHtml = ch.isDelete ? '' : `<div class="card-value">${escHtml(ch.newVal)}</div>`;
+    const statusLine = r
+      ? `<div class="card-status ${r.ok ? 'ok' : 'fail'}">${r.ok ? `✓ Done (was: "${escHtml((r.was||'').slice(0,40))}")` : `✗ ${escHtml(r.reason)}`}</div>`
+      : '';
+    const rmBtn = r ? '' : `<button class="rm-btn" onclick="removeChange(${i})" title="Remove">×</button>`;
+
+    return `<div class="change-card${cls}">
+      ${rmBtn}
+      ${method}
+      <div class="card-field">${escHtml(ch.label)}</div>
+      ${action}
+      ${valueHtml}
+      ${statusLine}
+    </div>`;
+  }).join('');
+}
+
+function escHtml(s) {
+  return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
+}
+
+function refreshApplyBtn() {
+  document.getElementById('applyBtn').disabled  = !pdfBytes || !queue.length;
+  document.getElementById('rmLastBtn').disabled = !queue.length;
+}
+
+// ── Label-based search (dropdown mode) ───────────────────────────────────────
+async function findByLabel(searchLabels) {
+  for (let p = 1; p <= totalPages; p++) {
+    if (!textCache[p]) { const page = await pdfJsDoc.getPage(p); textCache[p] = await extractText(page); }
+    for (const label of searchLabels) {
+      const hit = searchLabel(textCache[p], label);
+      if (hit) return { ...hit, pageNum: p };
+    }
+  }
+  return null;
+}
+
+function searchLabel(items, labelText) {
+  const needle = labelText.toLowerCase().trim();
+  for (let winSize = 1; winSize <= 6; winSize++) {
+    for (let i = 0; i <= items.length - winSize; i++) {
+      const win      = items.slice(i, i + winSize);
+      const combined = win.map(it => it.text).join('').toLowerCase();
+      if (!combined.includes(needle)) continue;
+
+      const lx0 = win[0].x, lx1 = win[winSize-1].x + win[winSize-1].w, ly = win[0].y;
+      const rest = items.slice(i + winSize);
+
+      const sameLine = rest.filter(it => Math.abs(it.y - ly) < 8 && it.x >= lx1 - 4).sort((a,b) => a.x - b.x);
+      if (sameLine.length) {
+        const vals = [sameLine[0]];
+        for (let j = 1; j < sameLine.length; j++) {
+          if (sameLine[j].x - (vals[vals.length-1].x + vals[vals.length-1].w) < 40) vals.push(sameLine[j]);
+          else break;
+        }
+        return makeResult(vals);
+      }
+
+      const below = rest.filter(it => ly - it.y > 0 && ly - it.y < 36 && Math.abs(it.x - lx0) < 60).sort((a,b) => b.y - a.y);
+      if (below.length) {
+        const vals = [below[0]];
+        for (let j = 1; j < below.length; j++) {
+          if (Math.abs(below[j].y - vals[vals.length-1].y) < 4 && below[j].x - (vals[vals.length-1].x + vals[vals.length-1].w) < 30) vals.push(below[j]);
+          else break;
+        }
+        return makeResult(vals);
+      }
+    }
+  }
+  return null;
+}
+
+function makeResult(valItems) {
+  return {
+    x: valItems[0].x, y: valItems[0].y,
+    w: valItems[valItems.length-1].x + valItems[valItems.length-1].w - valItems[0].x,
+    h: Math.max(...valItems.map(it => it.h)),
+    fontSize: Math.min(Math.max(Math.max(...valItems.map(it => it.h)), 7), 16),
+    was: valItems.map(it => it.text).join(''),
+    lineCount: 1,
+  };
+}
+
+// ── Apply changes ─────────────────────────────────────────────────────────────
+async function applyChanges() {
+  if (!pdfBytes || !queue.length) return;
+
+  const applyBtn = document.getElementById('applyBtn');
+  applyBtn.disabled = true;
+  applyBtn.innerHTML = '<div class="spinner"></div> Processing…';
+  setStatus('Applying changes…', 'info');
+
+  try {
+    const { PDFDocument, rgb, StandardFonts } = PDFLib;
+    const pdfDoc   = await PDFDocument.load(pdfBytes.slice());
+    const helv     = await pdfDoc.embedFont(StandardFonts.Helvetica);
+    const pdfPages = pdfDoc.getPages();
+    const results  = [];
+
+    for (const change of queue) {
+      // Resolve coordinates
+      let found = null;
+      if (change.coords) {
+        found = change.coords;
+      } else {
+        setStatus(`Locating "${change.label}"…`, 'info');
+        const labels = change.key.startsWith('__custom__:')
+          ? [change.key.slice('__custom__:'.length)]
+          : (LABELS[change.key] || [change.key]);
+        found = await findByLabel(labels);
+      }
+
+      if (!found) { results.push({ ok: false, reason: 'Field not found in document', was: '' }); continue; }
+
+      const pdfPage = pdfPages[(found.pageNum || 1) - 1];
+      const pad = 3;
+
+      // White-out the area
+      // For multi-line, found.h already covers the full height of the bounding box
+      const extraW = change.isDelete ? 0
+        : Math.max((change.newVal || '').split('\n').reduce((m, l) => Math.max(m, l.length), 0)
+            * found.fontSize * 0.6 - found.w + 8, 8);
+
+      pdfPage.drawRectangle({
+        x:      found.x - pad,
+        y:      found.y - pad - 2,
+        width:  found.w + pad * 2 + extraW,
+        height: found.h + pad * 2 + 2,
+        color:  rgb(1, 1, 1),
+        borderWidth: 0,
+      });
+
+      // Write replacement text (skip if delete)
+      if (!change.isDelete && change.newVal) {
+        const lines      = change.newVal.split('\n');
+        const lineHeight = found.fontSize * 1.35;
+        // Start from top of the whited-out region, going downward (decreasing y in PDF space)
+        const topY = found.y + found.h - found.fontSize;
+
+        lines.forEach((line, idx) => {
+          pdfPage.drawText(line, {
+            x:     found.x,
+            y:     topY - idx * lineHeight,
+            size:  found.fontSize,
+            font:  helv,
+            color: rgb(0, 0, 0),
+          });
+        });
+      }
+
+      results.push({ ok: true, was: found.was });
+    }
+
+    const outBytes = await pdfDoc.save();
+    triggerDownload(outBytes, `UPDATED_billie_document_${Date.now()}.pdf`);
+    renderQueue(results);
+
+    const nOk = results.filter(r => r.ok).length;
+    const nFail = results.filter(r => !r.ok).length;
+
+    if (nFail === 0) {
+      setStatus(`✓ All ${nOk} change(s) applied — PDF downloaded.`, 'success');
+      setTimeout(() => { queue = []; renderQueue(); refreshApplyBtn(); drawOverlay(); }, 4000);
+    } else if (nOk > 0) {
+      setStatus(`${nOk} applied, ${nFail} not located — PDF downloaded.`, 'info');
+    } else {
+      setStatus('No fields could be located. Try "Select on PDF" mode.', 'error');
+    }
+
+  } catch (err) {
+    console.error(err);
+    setStatus('Error: ' + err.message, 'error');
+  } finally {
+    applyBtn.disabled = false;
+    applyBtn.innerHTML = 'Apply Changes &amp; Download PDF';
+    refreshApplyBtn();
+  }
+}
+
+function triggerDownload(bytes, filename) {
+  const blob = new Blob([bytes], { type: 'application/pdf' });
+  const url  = URL.createObjectURL(blob);
+  const a    = Object.assign(document.createElement('a'), { href: url, download: filename });
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function setStatus(msg, type) {
+  const el = document.getElementById('statusBar');
+  el.textContent = msg;
+  el.className   = 'status ' + (type || '');
+}
+</script>
+</body>
+</html>
